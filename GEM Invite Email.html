@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>You're Invited — G-ACE Grand Opening</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #03050a; display: flex; align-items: center; justify-content: center; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    #__bundler_loading { position: fixed; bottom: 20px; right: 20px; font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; color: #666; background: #fff; padding: 8px 14px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.12); z-index: 10000; }
+    #__bundler_thumbnail { position: fixed; inset: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #03050a; z-index: 9999; }
+    #__bundler_thumbnail svg { width: 100%; height: 100%; object-fit: contain; }
+    #__bundler_placeholder { color: #999; font-size: 14px; }
+  </style>
+  <noscript>
+    <style>#__bundler_loading { display: none; }</style>
+    <div style="position:fixed;bottom:12px;left:12px;font:13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:#999;background:rgba(255,255,255,0.9);padding:6px 12px;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,0.08);z-index:10000;">
+      This page requires JavaScript to display.
+    </div>
+  </noscript>
+</head>
+<body>
+  <div id="__bundler_thumbnail">
+  <svg viewBox="0 0 1200 800" xmlns="http://www.w3.org/2000/svg">
+    <rect width="1200" height="800" fill="#03050a"></rect>
+    <rect x="300" y="260" width="600" height="360" rx="8" fill="#0f3a2b" stroke="#1b7b5b" stroke-width="2"></rect>
+    <path d="M 300 260 L 600 470 L 900 260" stroke="#1b7b5b" stroke-width="2" fill="none"></path>
+    <circle cx="600" cy="440" r="46" fill="#d4b872"></circle>
+    <text x="600" y="455" text-anchor="middle" font-family="Georgia, serif" font-style="italic" font-size="36" fill="#0f3a2b" font-weight="bold">G</text>
+  </svg>
+</div>
+  <div id="__bundler_loading">Unpacking...</div>
+
+  <script>
+    
+document.addEventListener('DOMContentLoaded', async function() {
+  const loading = document.getElementById('__bundler_loading');
+  function setStatus(msg) { if (loading) loading.textContent = msg; }
+
+  // Error sink persists across replaceWith since it's on window, not the DOM.
+  window.addEventListener('error', function(e) {
+    var p = document.body || document.documentElement;
+    var d = document.getElementById('__bundler_err') || p.appendChild(document.createElement('div'));
+    d.id = '__bundler_err';
+    d.style.cssText = 'position:fixed;bottom:12px;left:12px;right:12px;font:12px/1.4 ui-monospace,monospace;background:#2a1215;color:#ff8a80;padding:10px 14px;border-radius:8px;border:1px solid #5c2b2e;z-index:99999;white-space:pre-wrap;max-height:40vh;overflow:auto';
+    d.textContent = (d.textContent ? d.textContent + String.fromCharCode(10) : '') +
+      '[bundle] ' + (e.message || e.type) +
+      (e.filename ? ' (' + e.filename.slice(0, 60) + ':' + e.lineno + ')' : '');
+  }, true);
+
+  try {
+    const manifestEl = document.querySelector('script[type="__bundler/manifest"]');
+    const templateEl = document.querySelector('script[type="__bundler/template"]');
+    if (!manifestEl || !templateEl) {
+      setStatus('Error: missing bundle data');
+      console.error('[bundler] Missing script tags — manifestEl:', !!manifestEl, 'templateEl:', !!templateEl);
+      return;
+    }
+
+    const manifest = JSON.parse(manifestEl.textContent);
+    let template = JSON.parse(templateEl.textContent);
+
+    const uuids = Object.keys(manifest);
+    setStatus('Unpacking ' + uuids.length + ' assets...');
+
+    const blobUrls = {};
+    await Promise.all(uuids.map(async (uuid) => {
+      const entry = manifest[uuid];
+      try {
+        const binaryStr = atob(entry.data);
+        const bytes = new Uint8Array(binaryStr.length);
+        for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+
+        let finalBytes = bytes;
+        if (entry.compressed) {
+          if (typeof DecompressionStream !== 'undefined') {
+            const ds = new DecompressionStream('gzip');
+            const writer = ds.writable.getWriter();
+            const reader = ds.readable.getReader();
+            writer.write(bytes);
+            writer.close();
+            const chunks = [];
+            let totalLen = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              chunks.push(value);
+              totalLen += value.length;
+            }
+            finalBytes = new Uint8Array(totalLen);
+            let offset = 0;
+            for (const chunk of chunks) { finalBytes.set(chunk, offset); offset += chunk.length; }
+          } else {
+            console.warn('DecompressionStream not available, asset ' + uuid + ' may not render');
+          }
+        }
+
+        blobUrls[uuid] = URL.createObjectURL(new Blob([finalBytes], { type: entry.mime }));
+      } catch (err) {
+        console.error('Failed to decode asset ' + uuid + ':', err);
+        blobUrls[uuid] = URL.createObjectURL(new Blob([], { type: entry.mime }));
+      }
+    }));
+
+    const extResEl = document.querySelector('script[type="__bundler/ext_resources"]');
+    const extResources = extResEl ? JSON.parse(extResEl.textContent) : [];
+    const resourceMap = {};
+    for (const entry of extResources) {
+      if (blobUrls[entry.uuid]) resourceMap[entry.id] = blobUrls[entry.uuid];
+    }
+
+    setStatus('Rendering...');
+    for (const uuid of uuids) template = template.split(uuid).join(blobUrls[uuid]);
+
+    // Strip integrity + crossorigin — blob URLs from a file:// document inherit
+    // a null origin, so crossorigin forces a CORS fetch that SRI then rejects.
+    // The manifest bytes are ours; SRI protects against CDN compromise, not this.
+    template = template.replace(/\s+integrity="[^"]*"/gi, '').replace(/\s+crossorigin="[^"]*"/gi, '');
+
+    const resourceScript = '<script>window.__resources = ' +
+      JSON.stringify(resourceMap).split('</' + 'script>').join('<\\/' + 'script>') +
+      ';</' + 'script>';
+    // Inject after <head> so the DOCTYPE stays first; prepending the script
+    // would push the parser into quirks mode. DOMParser always emits a <head>
+    // (synthesizing one if the source HTML omitted it) but may carry
+    // attributes through, so match the full opening tag. slice() rather than
+    // replace() keeps us clear of $-pattern substitution in resourceScript.
+    const headOpen = template.match(/<head[^>]*>/i);
+    if (headOpen) {
+      const i = headOpen.index + headOpen[0].length;
+      template = template.slice(0, i) + resourceScript + template.slice(i);
+    }
+
+    // Parse the template and swap the root element. Scripts inserted via
+    // DOMParser/replaceWith are inert per spec — re-create each with
+    // createElement so they execute, awaiting onload for src scripts to
+    // preserve ordering (React before ReactDOM before Babel before text/babel).
+    const doc = new DOMParser().parseFromString(template, 'text/html');
+    document.documentElement.replaceWith(doc.documentElement);
+    const dead = Array.from(document.scripts);
+    for (const old of dead) {
+      const s = document.createElement('script');
+      for (const a of old.attributes) s.setAttribute(a.name, a.value);
+      s.textContent = old.textContent;
+      // text/babel scripts with a src: fetch and inline. transformScriptTags
+      // does XHR against the src, but blob:null/ from a file:// origin is
+      // silently dropped. Inlining makes it a plain inline babel script,
+      // which transformScriptTags handles unconditionally.
+      if ((s.type === 'text/babel' || s.type === 'text/jsx') && s.src) {
+        const r = await fetch(s.src);
+        s.textContent = await r.text();
+        s.removeAttribute('src');
+      }
+      const p = s.src ? new Promise(function(r) { s.onload = s.onerror = r; }) : null;
+      old.replaceWith(s);
+      if (p) await p;
+    }
+    // Babel standalone auto-transforms type=text/babel on DOMContentLoaded,
+    // which fired before we swapped the document. Trigger manually if present.
+    if (window.Babel && typeof window.Babel.transformScriptTags === 'function') {
+      window.Babel.transformScriptTags();
+    }
+  } catch (err) {
+    setStatus('Error unpacking: ' + err.message);
+    console.error('Bundle unpack error:', err);
+  }
+});
+
+  </script>
+
+  <script type="__bundler/manifest">
+{}
+  </script>
+
+  <script type="__bundler/ext_resources">
+[]
+  </script>
+
+  <script type="__bundler/template">
+"<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\"><head>\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<meta name=\"x-apple-disable-message-reformatting\">\n<meta name=\"color-scheme\" content=\"light dark\">\n<meta name=\"supported-color-schemes\" content=\"light dark\">\n<title>You're Invited — G-ACE Grand Opening<\u002Ftitle>\n<!--[if mso]>\n<xml><o:OfficeDocumentSettings><o:PixelsPerInch>96<\u002Fo:PixelsPerInch><\u002Fo:OfficeDocumentSettings><\u002Fxml>\n<![endif]-->\n<style type=\"text/css\">\n  /* Gmail / Apple Mail / iOS enhancements — Outlook ignores these */\n  body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }\n  table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }\n  img { -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; display: block; }\n  body { margin: 0 !important; padding: 0 !important; width: 100% !important; background: #03050a; }\n  a { text-decoration: none; }\n  a:hover .cta-btn { background: #2ea37a !important; }\n  /* Mobile */\n  @media only screen and (max-width: 620px) {\n    .container { width: 100% !important; }\n    .px-outer { padding-left: 16px !important; padding-right: 16px !important; }\n    .envelope { width: 100% !important; }\n    .env-name { font-size: 30px !important; }\n    .headline { font-size: 22px !important; }\n  }\n<\u002Fstyle>\n<\u002Fhead>\n\n\n\n<body style=\"margin:0; padding:0; background:#03050a;\">\n\n<!-- Preheader (hidden preview text) -->\n<div style=\"display:none; max-height:0; overflow:hidden; mso-hide:all; font-size:1px; line-height:1px; color:#03050a;\">\n  You're invited to the G-ACE Grand Opening — Thursday, May 21, 2026. Tap to open your invitation.\n<\u002Fdiv>\n\n<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"background:#03050a;\">\n  <tbody><tr>\n    <td align=\"center\" class=\"px-outer\" style=\"padding:40px 20px;\">\n\n      <!-- Main container -->\n      <table role=\"presentation\" class=\"container\" width=\"600\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"width:600px; max-width:600px;\">\n\n        <!-- Eyebrow -->\n        <tbody><tr>\n          <td align=\"center\" style=\"padding-bottom:24px; font-family:Georgia, 'Times New Roman', serif; font-style:italic; font-size:15px; letter-spacing:2px; color:#2ea37a;\">\n            you're invited\n          <\u002Ftd>\n        <\u002Ftr>\n\n        <!-- Envelope as linked image-table -->\n        <tr>\n          <td align=\"center\">\n            <a href=\"https://blacktechstreet.ai/GEMinvite.html?name={{First_Last}}\" target=\"_blank\" style=\"text-decoration:none; color:inherit;\">\n              <!-- Envelope table -->\n              <table role=\"presentation\" class=\"envelope\" width=\"560\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"width:560px; max-width:560px; background:#0f3a2b; border:1px solid #1b7b5b; border-radius:4px; box-shadow:0 24px 40px rgba(0,0,0,0.55);\">\n\n                <!-- Flap row (static, V shape via image fallback) -->\n                <tbody><tr>\n                  <td align=\"center\" valign=\"top\" style=\"background:#114432; padding:0; position:relative;\" height=\"180\">\n                    <!-- V flap \"fold\" drawn with borders via two triangles (bullet-proof SVG fallback for Outlook) -->\n                    <table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\">\n                      <tbody><tr>\n                        <!-- left triangle (dark) -->\n                        <td width=\"50%\" style=\"background:#114432; border-right:1px solid rgba(244,228,184,0.25); height:180px; line-height:0;\" valign=\"top\">\n                          <!--[if !mso]><!-->\n                          <div style=\"width:0; height:0; border-left:280px solid transparent; border-top:180px solid #0a2a1f; float:right;\"><\u002Fdiv>\n                          <!--<![endif]-->\n                        <\u002Ftd>\n                        <!-- right triangle (dark) -->\n                        <td width=\"50%\" style=\"background:#114432; height:180px; line-height:0;\" valign=\"top\">\n                          <!--[if !mso]><!-->\n                          <div style=\"width:0; height:0; border-right:280px solid transparent; border-top:180px solid #0a2a1f; float:left;\"><\u002Fdiv>\n                          <!--<![endif]-->\n                        <\u002Ftd>\n                      <\u002Ftr>\n                    <\u002Ftbody><\u002Ftable>\n                  <\u002Ftd>\n                <\u002Ftr>\n\n                <!-- Seal row (sits BELOW the flap point, fully visible) -->\n                <tr>\n                  <td align=\"center\" style=\"padding:18px 0 6px 0; line-height:0; background:#0f3a2b;\">\n                    <table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\">\n                      <tbody><tr>\n                        <td align=\"center\" valign=\"middle\" width=\"92\" height=\"92\" style=\"width:92px; height:92px; background:#d4b872; background-image:radial-gradient(circle at 35% 30%, #f4e4b8 0%, #d4b872 45%, #8a6f3a 90%); border-radius:50%; border:2px solid #8a6f3a; box-shadow:0 6px 14px rgba(0,0,0,0.5);\">\n                          &nbsp;\n                        <\u002Ftd>\n                      <\u002Ftr>\n                    <\u002Ftbody><\u002Ftable>\n                  <\u002Ftd>\n                <\u002Ftr>\n\n                <!-- Body with name -->\n                <tr>\n                  <td style=\"padding:0 42px 40px 42px; background:#0f3a2b;\">\n\n                    <!-- Brand watermark -->\n                    <table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\">\n                      <tbody><tr>\n                        <td align=\"center\" style=\"padding-top:10px; padding-bottom:6px; font-family:Georgia, 'Times New Roman', serif; font-style:italic; font-size:11px; letter-spacing:4px; color:rgba(244,228,184,0.35);\">\n                          BLACK TECH STREET\n                        <\u002Ftd>\n                      <\u002Ftr>\n                    <\u002Ftbody><\u002Ftable>\n\n                    <!-- Addressed to -->\n                    <table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"margin-top:28px;\">\n                      <tbody><tr>\n                        <td style=\"padding-top:28px; font-family:'Helvetica Neue', Arial, sans-serif; font-size:10px; letter-spacing:3px; text-transform:uppercase; color:rgba(244,228,184,0.5);\">\n                          Addressed to\n                        <\u002Ftd>\n                      <\u002Ftr>\n                      <tr>\n                        <td class=\"env-name\" style=\"padding-top:8px; padding-bottom:20px; font-family:'Brush Script MT','Snell Roundhand',cursive; font-size:36px; color:#f4e4b8; line-height:1.1; border-bottom:1px solid rgba(244,228,184,0.3);\">\n                          {{First_Last}}\n                        <\u002Ftd>\n                      <\u002Ftr>\n                    <\u002Ftbody><\u002Ftable>\n\n                  <\u002Ftd>\n                <\u002Ftr>\n              <\u002Ftbody><\u002Ftable>\n            <\u002Fa>\n          <\u002Ftd>\n        <\u002Ftr>\n\n        <!-- Hint -->\n        <tr>\n          <td align=\"center\" style=\"padding:28px 0 18px 0; font-family:Georgia, 'Times New Roman', serif; font-style:italic; font-size:13px; letter-spacing:1px; color:rgba(244,228,184,0.55);\">\n            open your invitation\n          <\u002Ftd>\n        <\u002Ftr>\n\n        <!-- CTA button (bulletproof for Outlook) -->\n        <tr>\n          <td align=\"center\" style=\"padding-bottom:28px;\">\n            <!--[if mso]>\n            <v:roundrect xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:w=\"urn:schemas-microsoft-com:office:word\" href=\"https://blacktechstreet.ai/GEMinvite.html?name={{First_Last}}\" style=\"height:48px;v-text-anchor:middle;width:240px;\" arcsize=\"4%\" stroke=\"t\" strokecolor=\"#2ea37a\" fillcolor=\"#1b7b5b\">\n              <w:anchorlock/>\n              <center style=\"color:#f0ede4;font-family:Arial,sans-serif;font-size:14px;letter-spacing:3px;font-weight:bold;\">VIEW INVITATION<\u002Fcenter>\n            <\u002Fv:roundrect>\n            <![endif]-->\n            <!--[if !mso]><!-->\n            <a href=\"https://blacktechstreet.ai/GEMinvite.html?name={{First_Last}}\" target=\"_blank\" class=\"cta-btn\" style=\"display:inline-block; padding:14px 32px; background:#1b7b5b; color:#f0ede4; font-family:'Helvetica Neue',Arial,sans-serif; font-size:14px; letter-spacing:3px; text-transform:uppercase; font-weight:600; border:1px solid #2ea37a; border-radius:2px; text-decoration:none; box-shadow:0 10px 26px rgba(0,0,0,0.45);\">\n              View Invitation &nbsp;→\n            <\u002Fa>\n            <!--<![endif]-->\n          <\u002Ftd>\n        <\u002Ftr>\n\n        <!-- Footer -->\n        <tr>\n          <td align=\"center\" style=\"padding:20px 0 10px 0; font-family:'Helvetica Neue',Arial,sans-serif; font-size:10px; letter-spacing:3px; color:rgba(244,228,184,0.3); text-transform:uppercase;\">\n            Black Tech Street\n          <\u002Ftd>\n        <\u002Ftr>\n\n      <\u002Ftbody><\u002Ftable>\n\n    <\u002Ftd>\n  <\u002Ftr>\n<\u002Ftbody><\u002Ftable>\n\n\n\n<\u002Fbody><\u002Fhtml>"
+  </script>
+</body>
+</html>
